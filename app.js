@@ -46,6 +46,7 @@ const state = {
   ready: false,
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
+  expandedNotes: new Set(),
 };
 
 /* ==========================================================================
@@ -499,6 +500,7 @@ function taskFields({ hideProject = false } = {}) {
       options: projectOptions(),
     });
   }
+  fields.push({ name: 'notes', label: 'Notes / Description (optional)', type: 'textarea', placeholder: 'Meeting links, pointers, sub-details…' });
   fields.push({ name: 'isTodayPriority', label: 'Show in Today’s priorities', type: 'checkbox' });
   return fields;
 }
@@ -509,6 +511,7 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
   const initial = task
     ? {
       ...task,
+      notes: task.notes || '',
       projectId: task.projectId || '',
       dueDate: task.dueDate || '',
       startTime: task.startTime || '',
@@ -516,6 +519,7 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
     }
     : {
       title: '',
+      notes: '',
       priority: 'medium',
       dueDate: toISODate(),
       startTime: '',
@@ -539,8 +543,9 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
   if (!values) return false;
 
   await mutate(() => db.put(STORES.TASKS, {
-    ...(task || { status: 'todo', completedAt: null, notes: '' }),
+    ...(task || { status: 'todo', completedAt: null }),
     title: values.title.trim(),
+    notes: (values.notes || '').trim(),
     priority: values.priority,
     dueDate: values.dueDate || null,
     startTime: values.startTime || null,
@@ -694,12 +699,56 @@ async function deleteProject(project) {
 }
 
 /* ==========================================================================
-   Shared row renderers
+   Shared row renderers & expandable notes
    ========================================================================== */
-function taskRow(task, { today, showProject = true }) {
+const URL_RE = /https?:\/\/[^\s<>"]+/g;
+
+/** Safely turn plain-text notes into DOM nodes with clickable http(s) links. */
+function renderNotesContent(text) {
+  const frag = document.createDocumentFragment();
+  let lastIndex = 0;
+  for (const match of text.matchAll(URL_RE)) {
+    let url = match[0];
+    const start = match.index;
+    let trailing = '';
+    while (url.length > 0 && /[.,;:!?)]$/.test(url)) {
+      if (url.endsWith(')') && (url.match(/\(/g)?.length || 0) >= (url.match(/\)/g)?.length || 0)) break;
+      trailing = url.slice(-1) + trailing;
+      url = url.slice(0, -1);
+    }
+    if (start > lastIndex) frag.append(document.createTextNode(text.slice(lastIndex, start)));
+    if (url) {
+      frag.append(el('a', {
+        class: 'notes-link',
+        href: url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        text: url,
+        on: { click: (e) => e.stopPropagation() },
+      }));
+    }
+    if (trailing) frag.append(document.createTextNode(trailing));
+    lastIndex = start + match[0].length;
+  }
+  if (lastIndex < text.length) frag.append(document.createTextNode(text.slice(lastIndex)));
+  return frag;
+}
+
+function buildNotesDrawer(notesText, isOpen) {
+  return el('div', {
+    class: 'notes-drawer',
+    hidden: !isOpen,
+    on: { click: (e) => e.stopPropagation() },
+  }, renderNotesContent(notesText));
+}
+
+function taskRow(task, { today, showProject = true, scope = 'priority' }) {
   const done = task.status === 'done';
   const project = showProject ? projectById(task.projectId) : null;
-  const id = `task-${task.id}`;
+  const notesText = (task.notes || '').trim();
+  const hasNotes = Boolean(notesText);
+  const expandKey = `${scope}:${task.id}`;
+  const isOpen = hasNotes && state.expandedNotes.has(expandKey);
 
   const meta = [];
   if (project) meta.push(el('span', { class: 'tag tag--neutral', text: project.name }));
@@ -716,24 +765,66 @@ function taskRow(task, { today, showProject = true }) {
   if (isBlackoutDate(task.dueDate)) meta.push(el('span', { class: 'tag tag--blackout', text: 'Blackout' }));
   meta.push(priorityTag(task.priority));
 
-  return el('li', { class: `task${done ? ' task--done' : ''}` }, [
+  const drawer = hasNotes ? buildNotesDrawer(notesText, isOpen) : null;
+  const chevron = hasNotes
+    ? el('button', {
+      type: 'button',
+      class: 'notes-chevron',
+      'aria-label': `Toggle notes for “${task.title}”`,
+      'aria-expanded': String(isOpen),
+      text: '▾',
+    })
+    : null;
+
+  const li = el('li', {
+    class: `task${done ? ' task--done' : ''}${hasNotes ? ' task--has-notes' : ''}${isOpen ? ' is-expanded' : ''}`,
+  });
+
+  const toggleDrawer = () => {
+    if (!hasNotes) return;
+    const nextOpen = !state.expandedNotes.has(expandKey);
+    if (nextOpen) state.expandedNotes.add(expandKey);
+    else state.expandedNotes.delete(expandKey);
+    drawer.hidden = !nextOpen;
+    li.classList.toggle('is-expanded', nextOpen);
+    chevron.setAttribute('aria-expanded', String(nextOpen));
+  };
+
+  if (chevron) {
+    chevron.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleDrawer();
+    });
+  }
+
+  const row = el('div', {
+    class: 'task__row',
+    on: hasNotes ? { click: () => toggleDrawer() } : {},
+  }, [
     el('input', {
       type: 'checkbox',
       class: 'checkbox',
-      id,
       checked: done,
       'aria-label': `Mark “${task.title}” as ${done ? 'not done' : 'done'}`,
-      on: { change: () => toggleTask(task) },
+      on: {
+        click: (e) => e.stopPropagation(),
+        change: () => toggleTask(task),
+      },
     }),
     el('div', { class: 'task__main' }, [
-      el('label', { class: 'task__title', for: id, text: task.title }),
+      el('span', { class: 'task__title', text: task.title }),
       el('div', { class: 'task__meta' }, meta),
     ]),
-    el('div', { class: 'row-actions' }, [
-      iconButton('edit', `Edit “${task.title}”`, () => openTaskForm(task)),
-      iconButton('trash', `Delete “${task.title}”`, () => deleteTask(task), { danger: true }),
+    chevron,
+    el('div', { class: 'row-actions', on: { click: (e) => e.stopPropagation() } }, [
+      iconButton('edit', `Edit “${task.title}”`, (e) => { e.stopPropagation(); openTaskForm(task); }),
+      iconButton('trash', `Delete “${task.title}”`, (e) => { e.stopPropagation(); deleteTask(task); }, { danger: true }),
     ]),
   ]);
+
+  li.append(row);
+  if (drawer) li.append(drawer);
+  return li;
 }
 
 /* ==========================================================================
@@ -822,30 +913,75 @@ function scheduleCard(today) {
 
       if (kind === 'task') {
         const done = record.status === 'done';
-        const checkId = `sched-task-${record.id}`;
-        return el('li', {
-          class: `block block--task${done ? ' block--done' : ''}${!done && isNow ? ' is-now' : ''}${!done && isPast ? ' is-past' : ''}`,
+        const notesText = (record.notes || '').trim();
+        const hasNotes = Boolean(notesText);
+        const expandKey = `schedule:${record.id}`;
+        const isOpen = hasNotes && state.expandedNotes.has(expandKey);
+        const drawer = hasNotes ? buildNotesDrawer(notesText, isOpen) : null;
+        const chevron = hasNotes
+          ? el('button', {
+            type: 'button',
+            class: 'notes-chevron',
+            'aria-label': `Toggle notes for “${record.title}”`,
+            'aria-expanded': String(isOpen),
+            text: '▾',
+          })
+          : null;
+
+        const li = el('li', {
+          class: `block block--task${done ? ' block--done' : ''}${!done && isNow ? ' is-now' : ''}${!done && isPast ? ' is-past' : ''}${hasNotes ? ' block--has-notes' : ''}${isOpen ? ' is-expanded' : ''}`,
+        });
+
+        const toggleDrawer = () => {
+          if (!hasNotes) return;
+          const nextOpen = !state.expandedNotes.has(expandKey);
+          if (nextOpen) state.expandedNotes.add(expandKey);
+          else state.expandedNotes.delete(expandKey);
+          drawer.hidden = !nextOpen;
+          li.classList.toggle('is-expanded', nextOpen);
+          chevron.setAttribute('aria-expanded', String(nextOpen));
+        };
+
+        if (chevron) {
+          chevron.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleDrawer();
+          });
+        }
+
+        const row = el('div', {
+          class: 'block__row',
+          on: hasNotes ? { click: () => toggleDrawer() } : {},
         }, [
           el('span', { class: 'block__time', text: formatTimeRange(record.startTime, record.endTime) }),
           el('div', { class: 'block__main' }, [
             el('input', {
               type: 'checkbox',
               class: 'checkbox',
-              id: checkId,
               checked: done,
               'aria-label': `Mark “${record.title}” as ${done ? 'not done' : 'done'}`,
-              on: { change: () => toggleTask(record) },
+              on: {
+                click: (e) => e.stopPropagation(),
+                change: () => toggleTask(record),
+              },
             }),
-            el('label', { class: 'block__title block__title--label', for: checkId, text: record.title }),
+            el('span', { class: 'block__title', text: record.title }),
             priorityTag(record.priority),
             project ? el('span', { class: 'tag tag--neutral', text: project.name }) : null,
             !done && isNow ? el('span', { class: 'tag tag--high block__now', text: 'Now' }) : null,
           ]),
-          el('div', { class: 'row-actions' }, [
-            iconButton('edit', `Edit “${record.title}”`, () => openTaskForm(record)),
-            iconButton('trash', `Delete “${record.title}”`, () => deleteTask(record), { danger: true }),
+          el('div', { class: 'block__end', on: { click: (e) => e.stopPropagation() } }, [
+            chevron,
+            el('div', { class: 'row-actions' }, [
+              iconButton('edit', `Edit “${record.title}”`, (e) => { e.stopPropagation(); openTaskForm(record); }),
+              iconButton('trash', `Delete “${record.title}”`, (e) => { e.stopPropagation(); deleteTask(record); }, { danger: true }),
+            ]),
           ]),
         ]);
+
+        li.append(row);
+        if (drawer) li.append(drawer);
+        return li;
       }
 
       return el('li', { class: `block${isNow ? ' is-now' : ''}${isPast ? ' is-past' : ''}` }, [
@@ -991,7 +1127,7 @@ function projectCard(project, today) {
       progressBar(pct, `${project.name} progress`),
     ]),
     tasks.length
-      ? el('ul', { class: 'task-list task-list--compact' }, tasks.map((t) => taskRow(t, { today, showProject: false })))
+      ? el('ul', { class: 'task-list task-list--compact' }, tasks.map((t) => taskRow(t, { today, showProject: false, scope: `project-${project.id}` })))
       : emptyState('No tasks yet — add the first one.'),
     el('div', { class: 'card__footer' }, [
       addButton('Add Task', () => openTaskForm(null, { lockedProject: project, isTodayPriority: false, dueDate: '' })),

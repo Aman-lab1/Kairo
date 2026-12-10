@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Kairo — a calm, local-first personal & project dashboard." />
+  <meta name="theme-color" content="#F4F3EE" />
+  <title>Kairo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="#today" aria-label="Kairo home">
+        <span class="brand__mark" aria-hidden="true"></span>
+        <span class="brand__name">Kairo</span>
+      </a>
+
+      <nav class="pill-nav" aria-label="Primary">
+        <div class="pill-nav__track" role="tablist">
+          <a class="pill" role="tab" id="tab-today" href="#today"
+             aria-controls="view-today" aria-selected="true">Today</a>
+          <a class="pill" role="tab" id="tab-projects" href="#projects"
+             aria-controls="view-projects" aria-selected="false" tabindex="-1">Projects</a>
+          <a class="pill" role="tab" id="tab-calendar" href="#calendar"
+             aria-controls="view-calendar" aria-selected="false" tabindex="-1">Calendar</a>
+        </div>
+      </nav>
+
+      <div class="topbar__right">
+        <div class="topbar__status" id="db-status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="status-text">Connecting…</span>
+        </div>
+        <button type="button" class="settings-btn" id="settings-btn" aria-label="Settings and backup" title="Settings &amp; backup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span class="settings-btn__label">Settings</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main" id="main">
+    <!-- Today -->
+    <section class="view" id="view-today" role="tabpanel" aria-labelledby="tab-today">
+      <header class="view__header">
+        <div class="view__heading">
+          <p class="view__eyebrow" data-today-date></p>
+          <h1 class="view__title" data-greeting>Hello.</h1>
+          <p class="view__subtitle">Here’s your day at a glance.</p>
+        </div>
+      </header>
+      <p class="note note--warn view__note" data-today-blackout hidden></p>
+      <div class="bento" data-view-body="today"></div>
+    </section>
+
+    <!-- Projects -->
+    <section class="view" id="view-projects" role="tabpanel" aria-labelledby="tab-projects" hidden>
+      <header class="view__header view__header--row">
+        <div class="view__heading">
+          <p class="view__eyebrow" data-projects-summary>Your work</p>
+          <h1 class="view__title">Projects</h1>
+        </div>
+        <button type="button" class="btn btn--primary" id="new-project-btn">
+          <span class="btn__icon" aria-hidden="true">+</span> New Project
+        </button>
+      </header>
+      <div class="bento" data-view-body="projects"></div>
+    </section>
+
+    <!-- Calendar -->
+    <section class="view" id="view-calendar" role="tabpanel" aria-labelledby="tab-calendar" hidden>
+      <header class="view__header view__header--row">
+        <div class="view__heading">
+          <p class="view__eyebrow">Month view</p>
+          <h1 class="view__title" data-cal-title>Calendar</h1>
+        </div>
+        <div class="cal-controls">
+          <div class="cal-nav" aria-label="Change month">
+            <button type="button" class="btn btn--small" id="cal-prev" aria-label="Previous month">‹ Prev</button>
+            <button type="button" class="btn btn--small" id="cal-today">Today</button>
+            <button type="button" class="btn btn--small" id="cal-next" aria-label="Next month">Next ›</button>
+          </div>
+          <div class="cal-legend" aria-label="Calendar legend">
+            <span class="cal-legend__item"><span class="cal-dot cal-dot--event"></span>Event</span>
+            <span class="cal-legend__item"><span class="cal-dot cal-dot--task"></span>Task due</span>
+            <span class="cal-legend__item"><span class="cal-dot cal-dot--blackout"></span>Blackout day</span>
+          </div>
+        </div>
+      </header>
+      <div class="bento" data-view-body="calendar"></div>
+    </section>
+  </main>
+
+  <!-- Shared dialog for forms & confirmations -->
+  <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
+
+  <!-- Toast for errors -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <noscript>
+    <p class="noscript">Kairo needs JavaScript enabled to run.</p>
+  </noscript>
+</body>
+</html>

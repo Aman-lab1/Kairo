@@ -596,8 +596,30 @@ function dismissRollover(tasks, today) {
   }))));
 }
 
+/* ==========================================================================
+   Native progressive enhancement (Capacitor — safe no-op on web)
+   ========================================================================== */
+function isNativeApp() {
+  return Boolean(window.Capacitor?.isNativePlatform?.());
+}
+
+function triggerLightHaptic() {
+  if (!isNativeApp()) return;
+  try {
+    window.Capacitor?.Plugins?.Haptics?.impact({ style: 'LIGHT' })?.catch?.(() => {});
+  } catch { /* ignore on web / unsupported device */ }
+}
+
+function requestNativeNotifications() {
+  if (!isNativeApp()) return;
+  try {
+    window.Capacitor?.Plugins?.LocalNotifications?.requestPermissions()?.catch?.(() => {});
+  } catch { /* ignore on web / unsupported device */ }
+}
+
 function toggleTask(task) {
   const done = task.status === 'done';
+  if (!done) triggerLightHaptic();
   return mutate(() => db.put(STORES.TASKS, {
     ...task,
     status: done ? 'todo' : 'done',
@@ -1945,6 +1967,7 @@ async function boot() {
   }
 
   render();
+  requestNativeNotifications();
 
   // Keep "today" fresh: re-render when returning to the tab or each minute
   // (updates the "Now" time block and rolls over at midnight).

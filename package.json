@@ -1,0 +1,29 @@
+{
+  "name": "personal-dashboard",
+  "version": "1.0.0",
+  "description": "A calm, local-first personal & project dashboard for tracking daily priorities, schedules, and active projects — right in your browser with zero build steps.",
+  "main": "app.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aman-lab1/Kairo.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Aman-lab1/Kairo/issues"
+  },
+  "homepage": "https://github.com/Aman-lab1/Kairo#readme",
+  "dependencies": {
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/ios": "^9.1.1",
+    "@capacitor/local-notifications": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3"
+  }
+}

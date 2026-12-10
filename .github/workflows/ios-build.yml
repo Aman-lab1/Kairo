@@ -22,6 +22,11 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Prepare web assets for Capacitor
+        run: |
+          mkdir -p www
+          cp index.html styles.css db.js app.js www/
+
       - name: Add iOS platform
         run: npx cap add ios
 

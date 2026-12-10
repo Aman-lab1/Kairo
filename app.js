@@ -130,12 +130,13 @@ function el(tag, props = {}, children = []) {
 
 const $ = (sel) => document.querySelector(sel);
 
-function iconButton(icon, label, onClick, { danger = false } = {}) {
+function iconButton(icon, label, onClick, { danger = false, dataId = null } = {}) {
   return el('button', {
     type: 'button',
     class: `icon-btn${danger ? ' icon-btn--danger' : ''}`,
     'aria-label': label,
     title: label,
+    'data-id': dataId,
     html: ICONS[icon],
     on: { click: onClick },
   });
@@ -193,23 +194,32 @@ function toast(message) {
    ========================================================================== */
 const modal = document.getElementById('modal');
 modal.addEventListener('click', (e) => { if (e.target === modal) modal.close(); });
+let activeModalToken = 0;
 
 function presentModal(build, { wide = false } = {}) {
   return new Promise((resolve) => {
+    const token = ++activeModalToken;
     let settled = false;
-    const finish = (value) => {
+    const finish = (value, { keepOpen = false } = {}) => {
       if (settled) return;
       settled = true;
       modal.removeEventListener('close', onClose);
-      modal.classList.remove('modal--wide');
-      if (modal.open) modal.close();
+      if (!keepOpen && activeModalToken === token) {
+        modal.classList.remove('modal--wide');
+        if (modal.open) modal.close();
+      }
       resolve(value);
     };
-    const onClose = () => finish(null);
+    const onClose = () => {
+      // Ignore stale queued `close` events from a previous dialog transition
+      // that fire after the dialog has already been reopened.
+      if (activeModalToken !== token || modal.open) return;
+      finish(null);
+    };
     modal.addEventListener('close', onClose);
     modal.classList.toggle('modal--wide', wide);
     modal.replaceChildren(build(finish));
-    modal.showModal();
+    if (!modal.open) modal.showModal();
     const first = modal.querySelector('input:not([type="checkbox"]):not([type="file"]), select, textarea, .btn--primary, .btn--danger');
     if (first) first.focus();
   });
@@ -1035,7 +1045,7 @@ function openDayModal(iso) {
               on: {
                 change: async () => {
                   await toggleTask(record);
-                  finish(null);
+                  finish(null, { keepOpen: true });
                   openDayModal(iso);
                 },
               },
@@ -1049,16 +1059,22 @@ function openDayModal(iso) {
               ]),
             ]),
             el('div', { class: 'row-actions' }, [
-              iconButton('edit', `Edit “${record.title}”`, async () => {
-                finish(null);
-                await openTaskForm(record);
+              iconButton('edit', `Edit “${record.title}”`, async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const target = state.tasks.find((t) => t.id === e.currentTarget.dataset.id) || record;
+                finish(null, { keepOpen: true });
+                await openTaskForm(target);
                 openDayModal(iso);
-              }),
-              iconButton('trash', `Delete “${record.title}”`, async () => {
-                finish(null);
-                await deleteTask(record);
+              }, { dataId: record.id }),
+              iconButton('trash', `Delete “${record.title}”`, async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const target = state.tasks.find((t) => t.id === e.currentTarget.dataset.id) || record;
+                finish(null, { keepOpen: true });
+                await deleteTask(target);
                 openDayModal(iso);
-              }, { danger: true }),
+              }, { danger: true, dataId: record.id }),
             ]),
           ]);
         }
@@ -1076,16 +1092,22 @@ function openDayModal(iso) {
             ]),
           ]),
           el('div', { class: 'row-actions' }, [
-            iconButton('edit', `Edit “${record.title}”`, async () => {
-              finish(null);
-              await openEventForm(record, { defaultDate: iso });
+            iconButton('edit', `Edit “${record.title}”`, async (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const target = state.events.find((ev) => ev.id === e.currentTarget.dataset.id) || record;
+              finish(null, { keepOpen: true });
+              await openEventForm(target, { defaultDate: iso });
               openDayModal(iso);
-            }),
-            iconButton('trash', `Delete “${record.title}”`, async () => {
-              finish(null);
-              await deleteEvent(record);
+            }, { dataId: record.id }),
+            iconButton('trash', `Delete “${record.title}”`, async (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const target = state.events.find((ev) => ev.id === e.currentTarget.dataset.id) || record;
+              finish(null, { keepOpen: true });
+              await deleteEvent(target);
               openDayModal(iso);
-            }, { danger: true }),
+            }, { danger: true, dataId: record.id }),
           ]),
         ]);
       }))
@@ -1126,7 +1148,7 @@ function openDayModal(iso) {
             type: blackoutInput.checked ? 'blackout' : 'event',
             projectId: projSelect.value || null,
           }));
-          finish(null);
+          finish(null, { keepOpen: true });
           openDayModal(iso);
         },
       },

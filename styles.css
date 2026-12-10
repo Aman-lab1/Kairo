@@ -444,6 +444,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .row-actions { display: flex; gap: 2px; opacity: 0.55; transition: opacity var(--dur) var(--ease); }
 .task:hover .row-actions,
 .block:hover .row-actions,
+.day-item:hover .row-actions,
 .row-actions:focus-within { opacity: 1; }
 
 .task-list--compact .task { padding: 7px var(--sp-2); }

@@ -426,16 +426,42 @@ function todayScheduleItems(today) {
   return [...events, ...scheduledTasks].sort(byTimeOrder);
 }
 
-/** Events and tasks due in the next 7 days (after today). */
+function validateDateRange(startDate, endDate) {
+  if (endDate && startDate && endDate < startDate) return 'End date must be on or after start date.';
+  return null;
+}
+
+/** Events and tasks due in the next 7 days (after today), expanding multi-day events across each day. */
 function upcomingItems(today) {
-  const limit = addDaysISO(today, 7);
-  const events = state.events
-    .filter((e) => e.date > today && e.date <= limit)
-    .map((e) => ({ kind: 'event', date: e.date, startTime: e.startTime || '', endTime: e.endTime || '', createdAt: e.createdAt, record: e }));
-  const tasks = state.tasks
-    .filter((t) => t.dueDate && t.dueDate > today && t.dueDate <= limit)
-    .map((t) => ({ kind: 'task', date: t.dueDate, startTime: t.startTime || '', endTime: t.endTime || '', createdAt: t.createdAt, record: t }));
-  return [...events, ...tasks].sort((a, b) => a.date.localeCompare(b.date) || byTimeOrder(a, b));
+  const result = [];
+  for (let offset = 1; offset <= 7; offset += 1) {
+    const day = addDaysISO(today, offset);
+    for (const e of state.events) {
+      if (eventMatchesDate(e, day)) {
+        result.push({
+          kind: 'event',
+          date: day,
+          startTime: e.startTime || '',
+          endTime: e.endTime || '',
+          createdAt: e.createdAt,
+          record: e,
+        });
+      }
+    }
+    for (const t of state.tasks) {
+      if (t.dueDate === day) {
+        result.push({
+          kind: 'task',
+          date: day,
+          startTime: t.startTime || '',
+          endTime: t.endTime || '',
+          createdAt: t.createdAt,
+          record: t,
+        });
+      }
+    }
+  }
+  return result.sort((a, b) => a.date.localeCompare(b.date) || byTimeOrder(a, b));
 }
 
 /* ---------- Tasks ---------- */
@@ -551,7 +577,14 @@ async function openEventForm(event, { defaultDate = toISODate(), requireTimes = 
   const isNew = !event;
   const fields = [
     { name: 'title', label: 'Title', type: 'text', required: true, placeholder: 'e.g. Deep work session' },
-    { name: 'date', label: 'Date', type: 'date', required: true },
+    requireTimes
+      ? { name: 'date', label: 'Date', type: 'date', required: true }
+      : {
+        row: [
+          { name: 'date', label: 'Start date', type: 'date', required: true },
+          { name: 'endDate', label: 'End date (optional)', type: 'date' },
+        ],
+      },
     {
       row: [
         { name: 'startTime', label: requireTimes ? 'Start time' : 'Start time (optional)', type: 'time', required: requireTimes },
@@ -572,23 +605,29 @@ async function openEventForm(event, { defaultDate = toISODate(), requireTimes = 
       ? {
         title: event.title,
         date: event.date || defaultDate,
+        endDate: event.endDate || '',
         startTime: event.startTime || '',
         endTime: event.endTime || '',
         projectId: event.projectId || '',
         isBlackout: event.type === 'blackout',
       }
-      : { title: '', date: defaultDate, startTime: '', endTime: '', projectId: '', isBlackout: false },
-    validate: (v) => validateTimeRange(v.startTime, v.endTime),
+      : { title: '', date: defaultDate, endDate: '', startTime: '', endTime: '', projectId: '', isBlackout: false },
+    validate: (v) => validateDateRange(v.date, v.endDate) || validateTimeRange(v.startTime, v.endTime),
   });
   if (!values) return false;
 
+  const normalizedEndDate = !requireTimes && values.endDate && values.endDate !== values.date
+    ? values.endDate
+    : (requireTimes ? (event?.endDate || null) : null);
+
   await mutate(() => db.put(STORES.EVENTS, {
-    ...(event || { endDate: null }),
+    ...(event || {}),
     title: values.title.trim(),
     date: values.date,
+    endDate: normalizedEndDate,
     startTime: values.startTime || null,
     endTime: values.endTime || null,
-    type: values.isBlackout ? 'blackout' : 'event',
+    type: requireTimes ? (event?.type || 'event') : (values.isBlackout ? 'blackout' : 'event'),
     projectId: values.projectId || null,
   }));
   return true;
@@ -1025,11 +1064,13 @@ function openDayModal(iso) {
         }
 
         const isBlackoutEv = record.type === 'blackout';
+        const isMultiDay = Boolean(record.endDate && record.endDate > record.date);
         return el('li', { class: 'day-item' }, [
           el('div', { class: 'day-item__main' }, [
             el('span', { class: 'day-item__title', text: record.title }),
             el('div', { class: 'day-item__meta' }, [
               el('span', { text: formatTimeRange(record.startTime, record.endTime) }),
+              isMultiDay ? el('span', { text: `${formatShortDate(record.date)} – ${formatShortDate(record.endDate)}` }) : null,
               el('span', { class: `tag ${isBlackoutEv ? 'tag--blackout' : 'tag--low'}`, text: isBlackoutEv ? 'Blackout' : 'Event' }),
               project ? el('span', { class: 'tag tag--neutral', text: project.name }) : null,
             ]),
@@ -1052,6 +1093,7 @@ function openDayModal(iso) {
 
     // Inline Add Event form
     const titleInput = el('input', { id: 'day-ev-title', type: 'text', placeholder: 'e.g. Team check-in', autocomplete: 'off', maxlength: '200' });
+    const endDateInput = el('input', { id: 'day-ev-enddate', type: 'date', min: iso });
     const startInput = el('input', { id: 'day-ev-start', type: 'time' });
     const endInput = el('input', { id: 'day-ev-end', type: 'time' });
     const projSelect = el('select', { id: 'day-ev-proj' }, projectOptions().map((o) => el('option', { value: o.value, text: o.label })));
@@ -1065,17 +1107,20 @@ function openDayModal(iso) {
         submit: async (e) => {
           e.preventDefault();
           const title = titleInput.value.trim();
-          const err = !title ? 'Event title is required.' : validateTimeRange(startInput.value, endInput.value);
+          const err = !title
+            ? 'Event title is required.'
+            : (validateDateRange(iso, endDateInput.value) || validateTimeRange(startInput.value, endInput.value));
           if (err) {
             errEl.textContent = err;
             errEl.hidden = false;
-            (!title ? titleInput : startInput).focus();
+            (!title ? titleInput : (validateDateRange(iso, endDateInput.value) ? endDateInput : startInput)).focus();
             return;
           }
+          const endDate = endDateInput.value && endDateInput.value !== iso ? endDateInput.value : null;
           await mutate(() => db.put(STORES.EVENTS, {
             title,
             date: iso,
-            endDate: null,
+            endDate,
             startTime: startInput.value || null,
             endTime: endInput.value || null,
             type: blackoutInput.checked ? 'blackout' : 'event',
@@ -1089,6 +1134,10 @@ function openDayModal(iso) {
       el('div', { class: 'field' }, [
         el('label', { class: 'field__label', for: 'day-ev-title', text: 'Event title' }),
         titleInput,
+      ]),
+      el('div', { class: 'field' }, [
+        el('label', { class: 'field__label', for: 'day-ev-enddate', text: 'End date (optional, for multi-day)' }),
+        endDateInput,
       ]),
       el('div', { class: 'field-row' }, [
         el('div', { class: 'field' }, [

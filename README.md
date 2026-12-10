@@ -2,6 +2,8 @@
 
 A calm, local-first personal & project dashboard for tracking daily priorities, schedules, and active projects — right in your browser with zero build steps.
 
+**Live app:** [https://aman-lab1.github.io/Kairo/#today](https://aman-lab1.github.io/Kairo/#today)
+
 ## Features
 
 - **Today** — Dynamic date and greeting, Top Priorities (sorted High → Medium → Low), single-line Quick Add, chronological Today's Schedule (auto-includes today's timed tasks alongside manual time blocks), Upcoming Events (next 7 days), and an Active Projects snapshot.

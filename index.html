@@ -26,6 +26,8 @@
              aria-controls="view-today" aria-selected="true">Today</a>
           <a class="pill" role="tab" id="tab-projects" href="#projects"
              aria-controls="view-projects" aria-selected="false" tabindex="-1">Projects</a>
+          <a class="pill" role="tab" id="tab-routine" href="#routine"
+             aria-controls="view-routine" aria-selected="false" tabindex="-1">Routine</a>
           <a class="pill" role="tab" id="tab-calendar" href="#calendar"
              aria-controls="view-calendar" aria-selected="false" tabindex="-1">Calendar</a>
         </div>
@@ -58,6 +60,7 @@
         </div>
       </header>
       <p class="note note--warn view__note" data-today-blackout hidden></p>
+      <div class="rollover-slot" data-rollover-banner hidden></div>
       <div class="bento" data-view-body="today"></div>
     </section>
 
@@ -73,6 +76,20 @@
         </button>
       </header>
       <div class="bento" data-view-body="projects"></div>
+    </section>
+
+    <!-- Routine -->
+    <section class="view" id="view-routine" role="tabpanel" aria-labelledby="tab-routine" hidden>
+      <header class="view__header view__header--row">
+        <div class="view__heading">
+          <p class="view__eyebrow" data-routine-summary>Recurring rhythm</p>
+          <h1 class="view__title">Routine</h1>
+        </div>
+        <button type="button" class="btn btn--primary" id="new-routine-btn">
+          <span class="btn__icon" aria-hidden="true">+</span> New Routine
+        </button>
+      </header>
+      <div class="bento" data-view-body="routine"></div>
     </section>
 
     <!-- Calendar -->

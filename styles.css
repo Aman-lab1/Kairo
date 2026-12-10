@@ -553,6 +553,126 @@ ul { margin: 0; padding: 0; list-style: none; }
 .block--task .notes-drawer { margin: 2px 0 0; }
 .block--done { border-left-color: var(--color-success); opacity: 0.85; }
 .block--done .block__title { color: var(--color-success); text-decoration: line-through; text-decoration-color: rgba(92, 141, 118, 0.6); }
+.block--routine {
+  background: var(--color-cream-deep);
+  border-color: var(--color-border);
+  border-left-color: var(--color-ink-muted);
+}
+
+/* ---------- 13a. Unfinished task rollover banner ---------- */
+.rollover-slot { margin-bottom: var(--grid-gap); }
+.rollover {
+  background: var(--color-card);
+  border: 1px solid rgba(217, 119, 54, 0.35);
+  border-radius: var(--radius-lg);
+  padding: var(--card-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.rollover__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.rollover__eyebrow {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--color-accent-ink);
+  margin-bottom: 2px;
+}
+.rollover__prompt {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--color-ink);
+}
+.rollover__bulk { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.rollover__list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.rollover__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 10px 14px;
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--color-canvas);
+  flex-wrap: wrap;
+}
+.rollover__info {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.rollover__title { font-size: var(--fs-sm); font-weight: 500; overflow-wrap: anywhere; }
+.rollover__actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* ---------- 13a2. Routine cards & day picker ---------- */
+.routine-card { gap: var(--sp-3); }
+.routine-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.routine-card__time {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-ink);
+  color: var(--color-on-ink);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+}
+.routine-card__duration {
+  font-size: var(--fs-meta);
+  color: var(--color-ink-muted);
+  margin-top: auto;
+  padding-top: var(--sp-2);
+  border-top: var(--border);
+}
+
+.day-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.day-pill {
+  position: relative;
+  display: inline-flex;
+  cursor: pointer;
+}
+.day-pill input { position: absolute; opacity: 0; pointer-events: none; }
+.day-pill span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 6px 10px;
+  border: var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--color-card);
+  color: var(--color-ink-muted);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.day-pill:hover span { background: var(--color-cream-deep); color: var(--color-ink); }
+.day-pill input:checked + span {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-on-ink);
+}
+.day-pill input:focus-visible + span {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
 
 /* ---------- 13b. Upcoming events (Today tab) ---------- */
 .upcoming-list { display: flex; flex-direction: column; gap: var(--sp-2); }

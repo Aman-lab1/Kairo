@@ -1,22 +1,24 @@
 /**
  * db.js — Promise-based IndexedDB wrapper.
- * Stores: tasks, projects, events. All records are flat JSON with
+ * Stores: tasks, projects, events, routines. All records are flat JSON with
  * `id`, `createdAt`, `updatedAt`. See ARCHITECTURE.md §4–5.
  */
 
 const DB_NAME = 'personal-dashboard';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORES = Object.freeze({
   TASKS: 'tasks',
   PROJECTS: 'projects',
   EVENTS: 'events',
+  ROUTINES: 'routines',
 });
 
 const SCHEMA = {
   [STORES.TASKS]: ['projectId', 'dueDate', 'status', 'updatedAt'],
   [STORES.PROJECTS]: ['status', 'updatedAt'],
   [STORES.EVENTS]: ['date', 'type', 'updatedAt'],
+  [STORES.ROUTINES]: ['startDate', 'updatedAt'],
 };
 
 let dbPromise = null;
@@ -166,7 +168,7 @@ export function count(store) {
 
 const ALL_STORES = Object.values(STORES);
 const BACKUP_APP = 'personal-dashboard';
-const SUPPORTED_SCHEMA_VERSIONS = [1];
+const SUPPORTED_SCHEMA_VERSIONS = [1, 2];
 
 function validateBackup(backup) {
   if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
@@ -182,6 +184,8 @@ function validateBackup(backup) {
     throw new Error('Invalid backup file: missing "data" section.');
   }
   for (const store of ALL_STORES) {
+    // Backward compatibility: V1 backups do not contain a `routines` array.
+    if (store === STORES.ROUTINES && backup.data[store] === undefined) continue;
     const records = backup.data[store];
     if (!Array.isArray(records)) {
       throw new Error(`Invalid backup file: "data.${store}" must be an array.`);
@@ -207,7 +211,7 @@ export async function exportAll() {
   const tx = db.transaction(ALL_STORES, 'readonly');
   const done = txDone(tx);
   done.catch(() => {});
-  const [tasks, projects, events] = await Promise.all(
+  const [tasks, projects, events, routines] = await Promise.all(
     ALL_STORES.map((store) => promisify(tx.objectStore(store).getAll())),
   );
   await done;
@@ -215,7 +219,7 @@ export async function exportAll() {
     app: BACKUP_APP,
     schemaVersion: DB_VERSION,
     exportedAt: new Date().toISOString(),
-    data: { tasks, projects, events },
+    data: { tasks, projects, events, routines },
   };
 }
 
@@ -235,12 +239,14 @@ export async function importAll(backup, { mode = 'replace' } = {}) {
   const done = txDone(tx);
   done.catch(() => {});
 
-  const summary = { mode, tasks: 0, projects: 0, events: 0 };
+  const summary = { mode, tasks: 0, projects: 0, events: 0, routines: 0 };
 
   try {
     for (const store of ALL_STORES) {
       const os = tx.objectStore(store);
-      const incoming = backup.data[store];
+      const incoming = store === STORES.ROUTINES && backup.data[store] === undefined
+        ? []
+        : backup.data[store];
 
       if (mode === 'replace') {
         await promisify(os.clear());

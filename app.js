@@ -7,7 +7,7 @@ import db, { STORES } from './db.js';
 /* ==========================================================================
    Constants
    ========================================================================== */
-const ROUTES = ['today', 'projects', 'calendar'];
+const ROUTES = ['today', 'projects', 'routine', 'calendar'];
 const DEFAULT_ROUTE = 'today';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -43,6 +43,7 @@ const state = {
   tasks: [],
   projects: [],
   events: [],
+  routines: [],
   ready: false,
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
@@ -332,12 +333,13 @@ function confirmDialog({ title, message, confirmLabel = 'Delete' }) {
    Data layer
    ========================================================================== */
 async function loadState() {
-  const [tasks, projects, events] = await Promise.all([
+  const [tasks, projects, events, routines] = await Promise.all([
     db.getAll(STORES.TASKS),
     db.getAll(STORES.PROJECTS),
     db.getAll(STORES.EVENTS),
+    db.getAll(STORES.ROUTINES),
   ]);
-  Object.assign(state, { tasks, projects, events });
+  Object.assign(state, { tasks, projects, events, routines });
 }
 
 /** Run a write, then reload state and re-render everything. */
@@ -426,7 +428,27 @@ function itemsForDate(iso) {
   return [...events, ...tasks].sort(byTimeOrder);
 }
 
-/** Chronological items for Today's Schedule: today's events + today's tasks with a startTime. */
+/** Tasks unfinished from a previous day that have not been dismissed today. */
+function rolloverTasks(today) {
+  return state.tasks
+    .filter((t) => t.status === 'todo' && t.dueDate && t.dueDate < today && t.rolloverDismissedDate !== today)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || byTaskOrder(a, b));
+}
+
+/** Active routines matching a given YYYY-MM-DD date. */
+function routinesForDate(iso) {
+  const dow = parseISODate(iso).getDay();
+  return state.routines
+    .filter((r) => {
+      if (!r.startDate || iso < r.startDate) return false;
+      if (r.endDate && iso > r.endDate) return false;
+      if (r.recurrence === 'daily') return true;
+      return Array.isArray(r.daysOfWeek) && r.daysOfWeek.includes(dow);
+    })
+    .sort(byTimeOrder);
+}
+
+/** Chronological items for Today's Schedule: today's events + timed tasks + matching routines. */
 function todayScheduleItems(today) {
   const events = state.events
     .filter((e) => eventMatchesDate(e, today) && e.type !== 'blackout')
@@ -434,7 +456,9 @@ function todayScheduleItems(today) {
   const scheduledTasks = state.tasks
     .filter((t) => t.dueDate === today && Boolean(t.startTime))
     .map((t) => ({ kind: 'task', record: t, startTime: t.startTime, endTime: t.endTime || '', createdAt: t.createdAt }));
-  return [...events, ...scheduledTasks].sort(byTimeOrder);
+  const routines = routinesForDate(today)
+    .map((r) => ({ kind: 'routine', record: r, startTime: r.startTime || '', endTime: r.endTime || '', createdAt: r.createdAt }));
+  return [...events, ...scheduledTasks, ...routines].sort(byTimeOrder);
 }
 
 function validateDateRange(startDate, endDate) {
@@ -543,7 +567,7 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
   if (!values) return false;
 
   await mutate(() => db.put(STORES.TASKS, {
-    ...(task || { status: 'todo', completedAt: null }),
+    ...(task || { status: 'todo', completedAt: null, rolloverDismissedDate: null }),
     title: values.title.trim(),
     notes: (values.notes || '').trim(),
     priority: values.priority,
@@ -554,6 +578,22 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
     isTodayPriority: Boolean(values.isTodayPriority),
   }));
   return true;
+}
+
+function acceptRollover(tasks, today) {
+  return mutate(() => Promise.all(tasks.map((t) => db.put(STORES.TASKS, {
+    ...t,
+    dueDate: today,
+    isTodayPriority: true,
+    rolloverDismissedDate: null,
+  }))));
+}
+
+function dismissRollover(tasks, today) {
+  return mutate(() => Promise.all(tasks.map((t) => db.put(STORES.TASKS, {
+    ...t,
+    rolloverDismissedDate: today,
+  }))));
 }
 
 function toggleTask(task) {
@@ -584,6 +624,7 @@ async function quickAdd(title) {
     projectId: null,
     isTodayPriority: true,
     completedAt: null,
+    rolloverDismissedDate: null,
   }));
 }
 
@@ -603,7 +644,7 @@ async function openEventForm(event, { defaultDate = toISODate(), requireTimes = 
     {
       row: [
         { name: 'startTime', label: requireTimes ? 'Start time' : 'Start time (optional)', type: 'time', required: requireTimes },
-        { name: 'endTime', label: requireTimes ? 'End time' : 'End time (optional)', type: 'time', required: requireTimes },
+        { name: 'endTime', label: 'End time (optional)', type: 'time', required: false },
       ],
     },
     { name: 'projectId', label: 'Project (optional)', type: 'select', options: projectOptions() },
@@ -653,6 +694,170 @@ async function deleteEvent(event) {
   if (!ok) return false;
   await mutate(() => db.delete(STORES.EVENTS, event.id));
   return true;
+}
+
+/* ---------- Routines ---------- */
+async function openRoutineForm(routine) {
+  const isNew = !routine;
+  const initial = routine
+    ? {
+      title: routine.title || '',
+      startTime: routine.startTime || '',
+      endTime: routine.endTime || '',
+      recurrence: routine.recurrence === 'specific' ? 'specific' : 'daily',
+      daysOfWeek: Array.isArray(routine.daysOfWeek) ? routine.daysOfWeek : [],
+      startDate: routine.startDate || toISODate(),
+      endDate: routine.endDate || '',
+    }
+    : {
+      title: '',
+      startTime: '',
+      endTime: '',
+      recurrence: 'daily',
+      daysOfWeek: [1, 2, 3, 4, 5],
+      startDate: toISODate(),
+      endDate: '',
+    };
+
+  const values = await presentModal((finish) => {
+    const titleInput = el('input', { id: 'rt-title', type: 'text', placeholder: 'e.g. Morning workout', autocomplete: 'off', maxlength: '200', value: initial.title });
+    const startTimeInput = el('input', { id: 'rt-start', type: 'time', value: initial.startTime });
+    const endTimeInput = el('input', { id: 'rt-end', type: 'time', value: initial.endTime });
+    const startDateInput = el('input', { id: 'rt-sdate', type: 'date', value: initial.startDate });
+    const endDateInput = el('input', { id: 'rt-edate', type: 'date', value: initial.endDate });
+    const errorEl = el('p', { class: 'form-error', role: 'alert', hidden: true });
+
+    let recurrence = initial.recurrence;
+    const selectedDays = new Set(initial.daysOfWeek);
+
+    const daysField = el('div', { class: 'field', hidden: recurrence !== 'specific' }, [
+      el('span', { class: 'field__label', text: 'Days of the week' }),
+      el('div', { class: 'day-picker', role: 'group', 'aria-label': 'Days of the week' }, WEEKDAYS.map((label, idx) => {
+        const cb = el('input', {
+          type: 'checkbox',
+          checked: selectedDays.has(idx),
+          on: {
+            change: () => {
+              if (cb.checked) selectedDays.add(idx);
+              else selectedDays.delete(idx);
+            },
+          },
+        });
+        return el('label', { class: 'day-pill' }, [cb, el('span', { text: label })]);
+      })),
+    ]);
+
+    const recOption = (value, label) => {
+      const radio = el('input', {
+        type: 'radio',
+        name: 'rt-recurrence',
+        value,
+        checked: recurrence === value,
+        on: {
+          change: () => {
+            recurrence = value;
+            daysField.hidden = recurrence !== 'specific';
+          },
+        },
+      });
+      return el('label', { class: 'mode-toggle__opt' }, [radio, el('span', { text: label })]);
+    };
+
+    const form = el('form', {
+      class: 'modal__form',
+      novalidate: true,
+      on: {
+        submit: (e) => {
+          e.preventDefault();
+          const title = titleInput.value.trim();
+          const startTime = startTimeInput.value;
+          const endTime = endTimeInput.value;
+          const startDate = startDateInput.value;
+          const endDate = endDateInput.value;
+          const daysOfWeek = [...selectedDays].sort((a, b) => a - b);
+
+          let msg = null;
+          if (!title) msg = 'Title is required.';
+          else if (!startTime) msg = 'Start time is required.';
+          else if (validateTimeRange(startTime, endTime)) msg = validateTimeRange(startTime, endTime);
+          else if (recurrence === 'specific' && !daysOfWeek.length) msg = 'Select at least one day of the week.';
+          else if (!startDate) msg = 'Start date is required.';
+          else if (validateDateRange(startDate, endDate)) msg = validateDateRange(startDate, endDate);
+
+          if (msg) {
+            errorEl.textContent = msg;
+            errorEl.hidden = false;
+            return;
+          }
+          finish({ title, startTime, endTime, recurrence, daysOfWeek, startDate, endDate });
+        },
+      },
+    }, [
+      el('div', { class: 'field' }, [
+        el('label', { class: 'field__label', for: 'rt-title', text: 'Title' }),
+        titleInput,
+      ]),
+      el('div', { class: 'field-row' }, [
+        el('div', { class: 'field' }, [
+          el('label', { class: 'field__label', for: 'rt-start', text: 'Start time' }),
+          startTimeInput,
+        ]),
+        el('div', { class: 'field' }, [
+          el('label', { class: 'field__label', for: 'rt-end', text: 'End time (optional)' }),
+          endTimeInput,
+        ]),
+      ]),
+      el('div', { class: 'field' }, [
+        el('span', { class: 'field__label', text: 'Recurrence' }),
+        el('div', { class: 'mode-toggle', role: 'radiogroup', 'aria-label': 'Recurrence' }, [
+          recOption('daily', 'Daily'),
+          recOption('specific', 'Specific Days'),
+        ]),
+      ]),
+      daysField,
+      el('div', { class: 'field-row' }, [
+        el('div', { class: 'field' }, [
+          el('label', { class: 'field__label', for: 'rt-sdate', text: 'Start date' }),
+          startDateInput,
+        ]),
+        el('div', { class: 'field' }, [
+          el('label', { class: 'field__label', for: 'rt-edate', text: 'End date (optional)' }),
+          endDateInput,
+        ]),
+      ]),
+      errorEl,
+      el('div', { class: 'modal__actions' }, [
+        el('button', { type: 'button', class: 'btn', text: 'Cancel', on: { click: () => finish(null) } }),
+        el('button', { type: 'submit', class: 'btn btn--primary', text: isNew ? 'Add routine' : 'Save changes' }),
+      ]),
+    ]);
+
+    return el('div', { class: 'modal__inner' }, [
+      el('h2', { class: 'modal__title', id: 'modal-title', text: isNew ? 'New routine' : 'Edit routine' }),
+      form,
+    ]);
+  });
+
+  if (!values) return;
+
+  await mutate(() => db.put(STORES.ROUTINES, {
+    ...(routine || {}),
+    title: values.title,
+    startTime: values.startTime,
+    endTime: values.endTime || null,
+    recurrence: values.recurrence,
+    daysOfWeek: values.recurrence === 'specific' ? values.daysOfWeek : [],
+    startDate: values.startDate,
+    endDate: values.endDate || null,
+  }));
+}
+
+async function deleteRoutine(routine) {
+  const ok = await confirmDialog({
+    title: 'Delete routine?',
+    message: `“${routine.title}” will be permanently removed.`,
+  });
+  if (ok) await mutate(() => db.delete(STORES.ROUTINES, routine.id));
 }
 
 /* ---------- Projects ---------- */
@@ -984,6 +1189,17 @@ function scheduleCard(today) {
         return li;
       }
 
+      if (kind === 'routine') {
+        return el('li', { class: `block block--routine${isNow ? ' is-now' : ''}${isPast ? ' is-past' : ''}` }, [
+          el('span', { class: 'block__time', text: formatTimeRange(record.startTime, record.endTime) }),
+          el('div', { class: 'block__main' }, [
+            el('span', { class: 'block__title', text: record.title }),
+            el('span', { class: 'tag tag--neutral', text: 'Routine' }),
+            isNow ? el('span', { class: 'tag tag--high block__now', text: 'Now' }) : null,
+          ]),
+        ]);
+      }
+
       return el('li', { class: `block${isNow ? ' is-now' : ''}${isPast ? ' is-past' : ''}` }, [
         el('span', { class: 'block__time', text: formatTimeRange(record.startTime, record.endTime) }),
         el('div', { class: 'block__main' }, [
@@ -1070,6 +1286,63 @@ function projectsSnapshotCard() {
   });
 }
 
+function renderRolloverBanner(today) {
+  const slot = $('[data-rollover-banner]');
+  const overdue = rolloverTasks(today);
+  if (!overdue.length) {
+    slot.hidden = true;
+    slot.replaceChildren();
+    return;
+  }
+
+  slot.hidden = false;
+  slot.replaceChildren(
+    el('section', { class: 'rollover', 'aria-label': 'Unfinished tasks from earlier days' }, [
+      el('div', { class: 'rollover__header' }, [
+        el('div', {}, [
+          el('p', { class: 'rollover__eyebrow', text: `${overdue.length} unfinished task${overdue.length === 1 ? '' : 's'}` }),
+          el('p', { class: 'rollover__prompt', text: 'These tasks were unfinished yesterday. Move them to today?' }),
+        ]),
+        el('div', { class: 'rollover__bulk' }, [
+          el('button', {
+            type: 'button',
+            class: 'btn btn--small btn--primary',
+            text: 'Accept All',
+            on: { click: () => acceptRollover(overdue, today) },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'btn btn--small',
+            text: 'Dismiss All',
+            on: { click: () => dismissRollover(overdue, today) },
+          }),
+        ]),
+      ]),
+      el('ul', { class: 'rollover__list' }, overdue.map((task) => el('li', { class: 'rollover__item' }, [
+        el('div', { class: 'rollover__info' }, [
+          el('span', { class: 'rollover__title', text: task.title }),
+          priorityTag(task.priority),
+          el('span', { class: 'task__date is-overdue', text: `Due ${formatShortDate(task.dueDate)}` }),
+        ]),
+        el('div', { class: 'rollover__actions' }, [
+          el('button', {
+            type: 'button',
+            class: 'btn btn--small btn--primary',
+            text: 'Accept',
+            on: { click: () => acceptRollover([task], today) },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'btn btn--small',
+            text: 'Dismiss',
+            on: { click: () => dismissRollover([task], today) },
+          }),
+        ]),
+      ]))),
+    ]),
+  );
+}
+
 function renderToday() {
   const now = new Date();
   const today = toISODate(now);
@@ -1083,6 +1356,8 @@ function renderToday() {
   blackoutNote.textContent = blackoutToday.length
     ? `Blackout day: ${blackoutToday.map((e) => e.title).join(', ')}.`
     : '';
+
+  renderRolloverBanner(today);
 
   $('[data-view-body="today"]').replaceChildren(
     prioritiesCard(today),
@@ -1154,6 +1429,59 @@ function renderProjects() {
   }
   const today = toISODate();
   body.replaceChildren(...projects.map((p) => projectCard(p, today)));
+}
+
+/* ==========================================================================
+   Routine view
+   ========================================================================== */
+function formatRecurrence(routine) {
+  if (routine.recurrence === 'daily') return 'Daily';
+  const days = Array.isArray(routine.daysOfWeek)
+    ? routine.daysOfWeek.map((d) => WEEKDAYS[d]).filter(Boolean)
+    : [];
+  return days.length ? days.join(' · ') : 'Custom';
+}
+
+function formatRoutineDuration(routine) {
+  const start = routine.startDate ? formatShortDate(routine.startDate) : '';
+  if (routine.endDate) return `${start} → ${formatShortDate(routine.endDate)}`;
+  return start ? `From ${start} · Ongoing` : 'Ongoing';
+}
+
+function routineCard(routine) {
+  return el('article', { class: 'card routine-card' }, [
+    el('div', { class: 'card__header' }, [
+      el('h2', { class: 'card__title', text: routine.title }),
+      el('div', { class: 'card__actions' }, [
+        iconButton('edit', `Edit routine “${routine.title}”`, () => openRoutineForm(routine)),
+        iconButton('trash', `Delete routine “${routine.title}”`, () => deleteRoutine(routine), { danger: true }),
+      ]),
+    ]),
+    el('div', { class: 'routine-card__badges' }, [
+      el('span', { class: 'routine-card__time', text: formatTimeRange(routine.startTime, routine.endTime) }),
+      el('span', { class: 'tag tag--medium', text: formatRecurrence(routine) }),
+    ]),
+    el('p', { class: 'routine-card__duration', text: formatRoutineDuration(routine) }),
+  ]);
+}
+
+function renderRoutine() {
+  const routines = [...state.routines].sort(byTimeOrder);
+  $('[data-routine-summary]').textContent = routines.length
+    ? `${routines.length} routine${routines.length === 1 ? '' : 's'}`
+    : 'Recurring rhythm';
+
+  const body = $('[data-view-body="routine"]');
+  if (!routines.length) {
+    body.replaceChildren(card({
+      title: 'No routines yet',
+      span: 'span-3',
+      body: emptyState('Add a daily or weekly routine to have it automatically appear in Today’s Schedule.',
+        addButton('New Routine', () => openRoutineForm(null), { primary: true })),
+    }));
+    return;
+  }
+  body.replaceChildren(...routines.map(routineCard));
 }
 
 /* ==========================================================================
@@ -1414,7 +1742,7 @@ function renderCalendar() {
    ========================================================================== */
 function openSettingsModal() {
   presentModal((finish) => {
-    const countsText = () => `${state.tasks.length} tasks · ${state.projects.length} projects · ${state.events.length} events`;
+    const countsText = () => `${state.tasks.length} tasks · ${state.projects.length} projects · ${state.routines.length} routines · ${state.events.length} events`;
     const countsEl = el('span', { class: 'card__meta', text: countsText() });
     const feedback = el('p', { class: 'settings-feedback', role: 'status', hidden: true });
 
@@ -1470,7 +1798,7 @@ function openSettingsModal() {
             render();
             countsEl.textContent = countsText();
             showFeedback(
-              `Imported ${summary.tasks} tasks, ${summary.projects} projects, ${summary.events} events (${summary.mode}).`,
+              `Imported ${summary.tasks} tasks, ${summary.projects} projects, ${summary.routines} routines, ${summary.events} events (${summary.mode}).`,
               true,
             );
           } catch (error) {
@@ -1533,6 +1861,7 @@ function openSettingsModal() {
 function render() {
   renderToday();
   renderProjects();
+  renderRoutine();
   renderCalendar();
 }
 
@@ -1580,6 +1909,7 @@ async function boot() {
   window.addEventListener('hashchange', () => setActiveTab(getRoute()));
   document.querySelector('.pill-nav__track').addEventListener('keydown', onKeyNav);
   document.getElementById('new-project-btn').addEventListener('click', () => openProjectForm(null));
+  document.getElementById('new-routine-btn').addEventListener('click', () => openRoutineForm(null));
   document.getElementById('settings-btn').addEventListener('click', () => openSettingsModal());
 
   const shiftMonth = (delta) => {
@@ -1606,6 +1936,7 @@ async function boot() {
       tasks: state.tasks.length,
       projects: state.projects.length,
       events: state.events.length,
+      routines: state.routines.length,
     });
   } catch (error) {
     setDbStatus('error', 'Storage unavailable');

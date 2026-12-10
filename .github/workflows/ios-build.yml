@@ -33,12 +33,6 @@ jobs:
       - name: Sync Capacitor iOS project
         run: npx cap sync ios
 
-      - name: Relax capacitor-swift-pm version pin
-        run: |
-          if [ -f "ios/App/CapApp-SPM/Package.swift" ]; then
-            sed -i '' 's/exact: "[0-9.]*"/from: "9.0.0"/g' ios/App/CapApp-SPM/Package.swift
-          fi
-
       - name: Build unsigned IPA
         run: |
           if [ -d "ios/App/App.xcworkspace" ]; then

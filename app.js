@@ -33,6 +33,7 @@ const ICONS = {
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14 7l3 3"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  pencilStrike: '<svg class="pencil-strike" aria-hidden="true" viewBox="0 0 200 16" preserveAspectRatio="none"><path class="pencil-strike__p1" pathLength="100" d="M2 9.4 C 52 6.2, 126 11.4, 198 7.2" /><path class="pencil-strike__p2" pathLength="100" d="M4 7.3 C 68 11.6, 138 7.1, 197 10.5" /></svg>',
 };
 
 /* ==========================================================================
@@ -48,6 +49,7 @@ const state = {
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
   expandedNotes: new Set(),
+  justCompleted: new Set(),
 };
 
 /* ==========================================================================
@@ -359,10 +361,18 @@ async function mutate(fn) {
 }
 
 const byCreated = (a, b) => (a.createdAt || '').localeCompare(b.createdAt || '');
+function bySortOrder(a, b) {
+  const aNum = typeof a.sortOrder === 'number' ? a.sortOrder : null;
+  const bNum = typeof b.sortOrder === 'number' ? b.sortOrder : null;
+  if (aNum !== null && bNum !== null && aNum !== bNum) return aNum - bNum;
+  if (aNum !== null && bNum === null) return -1;
+  if (aNum === null && bNum !== null) return 1;
+  return byCreated(a, b);
+}
 const byTaskOrder = (a, b) =>
   (a.status === 'done') - (b.status === 'done') ||
   (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1) ||
-  byCreated(a, b);
+  bySortOrder(a, b);
 const byTimeOrder = (a, b) =>
   (a.startTime || '99:99').localeCompare(b.startTime || '99:99') ||
   (a.endTime || '99:99').localeCompare(b.endTime || '99:99') ||
@@ -567,7 +577,7 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
   if (!values) return false;
 
   await mutate(() => db.put(STORES.TASKS, {
-    ...(task || { status: 'todo', completedAt: null, rolloverDismissedDate: null }),
+    ...(task || { status: 'todo', completedAt: null, rolloverDismissedDate: null, sortOrder: null }),
     title: values.title.trim(),
     notes: (values.notes || '').trim(),
     priority: values.priority,
@@ -619,7 +629,13 @@ function requestNativeNotifications() {
 
 function toggleTask(task) {
   const done = task.status === 'done';
-  if (!done) triggerLightHaptic();
+  if (!done) {
+    triggerLightHaptic();
+    state.justCompleted.add(task.id);
+    setTimeout(() => state.justCompleted.delete(task.id), 400);
+  } else {
+    state.justCompleted.delete(task.id);
+  }
   return mutate(() => db.put(STORES.TASKS, {
     ...task,
     status: done ? 'todo' : 'done',
@@ -647,6 +663,7 @@ async function quickAdd(title) {
     isTodayPriority: true,
     completedAt: null,
     rolloverDismissedDate: null,
+    sortOrder: null,
   }));
 }
 
@@ -971,6 +988,7 @@ function buildNotesDrawer(notesText, isOpen) {
 
 function taskRow(task, { today, showProject = true, scope = 'priority' }) {
   const done = task.status === 'done';
+  const justDone = done && state.justCompleted.has(task.id);
   const project = showProject ? projectById(task.projectId) : null;
   const notesText = (task.notes || '').trim();
   const hasNotes = Boolean(notesText);
@@ -1004,7 +1022,7 @@ function taskRow(task, { today, showProject = true, scope = 'priority' }) {
     : null;
 
   const li = el('li', {
-    class: `task${done ? ' task--done' : ''}${hasNotes ? ' task--has-notes' : ''}${isOpen ? ' is-expanded' : ''}`,
+    class: `task${done ? ' task--done' : ''}${justDone ? ' task--just-done' : ''}${hasNotes ? ' task--has-notes' : ''}${isOpen ? ' is-expanded' : ''}`,
   });
 
   const toggleDrawer = () => {
@@ -1024,6 +1042,11 @@ function taskRow(task, { today, showProject = true, scope = 'priority' }) {
     });
   }
 
+  const titleWrap = el('span', { class: 'task-title-wrap' }, [
+    el('span', { class: 'task__title', text: task.title }),
+    el('span', { html: ICONS.pencilStrike }).firstElementChild,
+  ]);
+
   const row = el('div', {
     class: 'task__row',
     on: hasNotes ? { click: () => toggleDrawer() } : {},
@@ -1039,7 +1062,7 @@ function taskRow(task, { today, showProject = true, scope = 'priority' }) {
       },
     }),
     el('div', { class: 'task__main' }, [
-      el('span', { class: 'task__title', text: task.title }),
+      titleWrap,
       el('div', { class: 'task__meta' }, meta),
     ]),
     chevron,
@@ -1870,11 +1893,91 @@ function openSettingsModal() {
         el('p', { class: 'settings-box__desc', text: 'Planned for a future version (e.g., Supabase sync). Every local record already carries a UUID and updatedAt timestamp for clean migration.' }),
       ]),
 
+      el('div', { class: 'settings-shortcuts-row' }, [
+        el('span', { text: 'Keyboard shortcuts' }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn--small',
+          on: {
+            click: () => {
+              finish(null, { keepOpen: true });
+              openShortcutsModal();
+            },
+          },
+        }, [el('kbd', { class: 'kbd', text: '?' }), ' View shortcuts']),
+      ]),
+
       el('div', { class: 'modal__actions' }, [
         el('button', { type: 'button', class: 'btn', text: 'Done', on: { click: () => finish(null) } }),
       ]),
     ]);
   }, { wide: true });
+}
+
+/* ==========================================================================
+   Keyboard Shortcuts Modal & Global Listener
+   ========================================================================== */
+function openShortcutsModal() {
+  const items = [
+    { keys: ['1'], desc: 'Switch to Today' },
+    { keys: ['2'], desc: 'Switch to Projects' },
+    { keys: ['3'], desc: 'Switch to Routine' },
+    { keys: ['4'], desc: 'Switch to Calendar' },
+    { keys: ['N'], desc: 'Jump to Today & focus Quick Add' },
+    { keys: ['?'], desc: 'Open keyboard shortcuts' },
+    { keys: ['Esc'], desc: 'Close open dialog' },
+  ];
+
+  presentModal((finish) => el('div', { class: 'modal__inner' }, [
+    el('div', { class: 'modal__header' }, [
+      el('div', {}, [
+        el('p', { class: 'modal__eyebrow', text: 'Navigation' }),
+        el('h2', { class: 'modal__title', id: 'modal-title', text: 'Keyboard Shortcuts' }),
+      ]),
+      iconButton('close', 'Close shortcuts', () => finish(null)),
+    ]),
+    el('ul', { class: 'shortcuts-list' }, items.map(({ keys, desc }) => el('li', { class: 'shortcut-row' }, [
+      el('span', { class: 'shortcut-row__desc', text: desc }),
+      el('span', { class: 'shortcut-row__keys' }, keys.map((k) => el('kbd', { class: 'kbd', text: k }))),
+    ]))),
+    el('div', { class: 'modal__actions' }, [
+      el('button', { type: 'button', class: 'btn btn--primary', text: 'Got it', on: { click: () => finish(null) } }),
+    ]),
+  ]));
+}
+
+function onGlobalKeydown(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (modal.open) return;
+
+  const target = event.target;
+  if (target && (target.isContentEditable || target.closest?.('input, textarea, select, [contenteditable="true"]'))) {
+    return;
+  }
+
+  if (event.key >= '1' && event.key <= '4') {
+    const route = ROUTES[Number(event.key) - 1];
+    if (route) {
+      event.preventDefault();
+      window.location.hash = route;
+    }
+    return;
+  }
+
+  if (event.key === 'n' || event.key === 'N') {
+    event.preventDefault();
+    if (getRoute() !== 'today') {
+      window.location.hash = 'today';
+      setActiveTab('today');
+    }
+    document.getElementById('quick-add-input')?.focus();
+    return;
+  }
+
+  if (event.key === '?') {
+    event.preventDefault();
+    openShortcutsModal();
+  }
 }
 
 /* ==========================================================================
@@ -1930,6 +2033,7 @@ async function boot() {
   setActiveTab(getRoute());
   window.addEventListener('hashchange', () => setActiveTab(getRoute()));
   document.querySelector('.pill-nav__track').addEventListener('keydown', onKeyNav);
+  document.addEventListener('keydown', onGlobalKeydown);
   document.getElementById('new-project-btn').addEventListener('click', () => openProjectForm(null));
   document.getElementById('new-routine-btn').addEventListener('click', () => openRoutineForm(null));
   document.getElementById('settings-btn').addEventListener('click', () => openSettingsModal());

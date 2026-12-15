@@ -442,11 +442,56 @@ ul { margin: 0; padding: 0; list-style: none; }
 .task--has-notes .task__row { cursor: pointer; }
 .task__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .task__title { font-size: var(--fs-body); overflow-wrap: anywhere; }
+.task-title-wrap {
+  position: relative;
+  display: inline-block;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+}
+.pencil-strike {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 50%;
+  width: calc(100% + 4px);
+  height: 16px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  overflow: visible;
+}
+.pencil-strike path {
+  fill: none;
+  stroke: var(--color-success);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+}
+.pencil-strike__p2 { stroke-width: 1.4; }
+
+.task--done .task__title { color: var(--color-success); }
+.task--done .pencil-strike path {
+  stroke-dashoffset: 0;
+  opacity: 0.75;
+}
+.task--done.task--just-done .pencil-strike__p1 {
+  animation: pencil-draw 240ms ease-out forwards;
+}
+.task--done.task--just-done .pencil-strike__p2 {
+  animation: pencil-draw 200ms ease-out 40ms both;
+}
+@keyframes pencil-draw {
+  from { stroke-dashoffset: 100; opacity: 0.75; }
+  to   { stroke-dashoffset: 0; opacity: 0.75; }
+}
+
 .task__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .task__meta:empty { display: none; }
 .task__date { font-size: var(--fs-meta); color: var(--color-ink-faint); }
 .task__date.is-overdue { color: var(--color-accent-ink); }
-.task--done .task__title { color: var(--color-success); text-decoration: line-through; text-decoration-color: rgba(92, 141, 118, 0.6); }
 .task--done .tag { opacity: 0.6; }
 
 .notes-chevron {
@@ -929,6 +974,49 @@ ul { margin: 0; padding: 0; list-style: none; }
 .settings-feedback--err { color: var(--color-accent-ink); }
 .settings-box--muted { background: var(--color-canvas); border-style: dashed; }
 
+/* ---------- 13e. Keyboard shortcuts modal ---------- */
+.shortcuts-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: 10px 14px;
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: #FFFFFF;
+  font-size: var(--fs-sm);
+}
+.shortcut-row__desc { color: var(--color-ink-muted); }
+.shortcut-row__keys { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.settings-shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 10px 14px;
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--color-canvas);
+  font-size: var(--fs-sm);
+  color: var(--color-ink-muted);
+}
+
 /* ---------- 14. Quick add & today progress ---------- */
 .quick-add { display: flex; gap: var(--sp-2); }
 .input,
@@ -1069,5 +1157,10 @@ ul { margin: 0; padding: 0; list-style: none; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+  .task--done.task--just-done .pencil-strike path {
+    animation: none !important;
+    stroke-dashoffset: 0;
+    opacity: 0.75;
   }
 }

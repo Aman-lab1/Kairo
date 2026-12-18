@@ -307,6 +307,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 .btn:hover { background: var(--color-cream-deep); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
 .btn--primary { background: var(--color-ink); color: var(--color-on-ink); border-color: var(--color-ink); }
 .btn--primary:hover { background: #34332F; }
 .btn--danger { background: var(--color-accent-ink); color: var(--color-on-ink); border-color: var(--color-accent-ink); }
@@ -969,7 +970,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 .import-row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .file-input-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.settings-feedback { font-size: var(--fs-meta); font-weight: 500; }
+.settings-feedback { font-size: var(--fs-meta); font-weight: 500; color: var(--color-ink-muted); }
 .settings-feedback--ok { color: var(--color-success); }
 .settings-feedback--err { color: var(--color-accent-ink); }
 .settings-box--muted { background: var(--color-canvas); border-style: dashed; }

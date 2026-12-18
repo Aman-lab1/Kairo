@@ -3,6 +3,7 @@
  * V1 Complete: Today, Projects, Calendar, and JSON Backup/Restore.
  */
 import db, { STORES } from './db.js';
+import sync from './sync.js';
 
 /* ==========================================================================
    Constants
@@ -360,6 +361,35 @@ async function mutate(fn) {
   render();
 }
 
+function syncPushBg(store, record) {
+  if (!sync.isConfigured() || !record) return;
+  try {
+    sync.pushRecord(store, record).catch((err) => console.warn('[sync] push failed:', err?.message || err));
+  } catch (err) {
+    console.warn('[sync] push failed:', err?.message || err);
+  }
+}
+
+function syncDeleteBg(store, id) {
+  if (!sync.isConfigured() || !id) return;
+  try {
+    sync.deleteRecord(store, id).catch((err) => console.warn('[sync] delete failed:', err?.message || err));
+  } catch (err) {
+    console.warn('[sync] delete failed:', err?.message || err);
+  }
+}
+
+async function saveRecord(store, record) {
+  const saved = await db.put(store, record);
+  syncPushBg(store, saved);
+  return saved;
+}
+
+async function removeRecord(store, id) {
+  await db.delete(store, id);
+  syncDeleteBg(store, id);
+}
+
 const byCreated = (a, b) => (a.createdAt || '').localeCompare(b.createdAt || '');
 function bySortOrder(a, b) {
   const aNum = typeof a.sortOrder === 'number' ? a.sortOrder : null;
@@ -576,7 +606,7 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
   });
   if (!values) return false;
 
-  await mutate(() => db.put(STORES.TASKS, {
+  await mutate(() => saveRecord(STORES.TASKS, {
     ...(task || { status: 'todo', completedAt: null, rolloverDismissedDate: null, sortOrder: null }),
     title: values.title.trim(),
     notes: (values.notes || '').trim(),
@@ -591,7 +621,7 @@ async function openTaskForm(task, { lockedProject = null, ...defaults } = {}) {
 }
 
 function acceptRollover(tasks, today) {
-  return mutate(() => Promise.all(tasks.map((t) => db.put(STORES.TASKS, {
+  return mutate(() => Promise.all(tasks.map((t) => saveRecord(STORES.TASKS, {
     ...t,
     dueDate: today,
     isTodayPriority: true,
@@ -600,7 +630,7 @@ function acceptRollover(tasks, today) {
 }
 
 function dismissRollover(tasks, today) {
-  return mutate(() => Promise.all(tasks.map((t) => db.put(STORES.TASKS, {
+  return mutate(() => Promise.all(tasks.map((t) => saveRecord(STORES.TASKS, {
     ...t,
     rolloverDismissedDate: today,
   }))));
@@ -636,7 +666,7 @@ function toggleTask(task) {
   } else {
     state.justCompleted.delete(task.id);
   }
-  return mutate(() => db.put(STORES.TASKS, {
+  return mutate(() => saveRecord(STORES.TASKS, {
     ...task,
     status: done ? 'todo' : 'done',
     completedAt: done ? null : new Date().toISOString(),
@@ -646,12 +676,12 @@ function toggleTask(task) {
 async function deleteTask(task) {
   const ok = await confirmDialog({ title: 'Delete task?', message: `“${task.title}” will be permanently removed.` });
   if (!ok) return false;
-  await mutate(() => db.delete(STORES.TASKS, task.id));
+  await mutate(() => removeRecord(STORES.TASKS, task.id));
   return true;
 }
 
 async function quickAdd(title) {
-  await mutate(() => db.put(STORES.TASKS, {
+  await mutate(() => saveRecord(STORES.TASKS, {
     title,
     notes: '',
     status: 'todo',
@@ -715,7 +745,7 @@ async function openEventForm(event, { defaultDate = toISODate(), requireTimes = 
     ? values.endDate
     : (requireTimes ? (event?.endDate || null) : null);
 
-  await mutate(() => db.put(STORES.EVENTS, {
+  await mutate(() => saveRecord(STORES.EVENTS, {
     ...(event || {}),
     title: values.title.trim(),
     date: values.date,
@@ -731,7 +761,7 @@ async function openEventForm(event, { defaultDate = toISODate(), requireTimes = 
 async function deleteEvent(event) {
   const ok = await confirmDialog({ title: 'Delete event?', message: `“${event.title}” will be permanently removed.` });
   if (!ok) return false;
-  await mutate(() => db.delete(STORES.EVENTS, event.id));
+  await mutate(() => removeRecord(STORES.EVENTS, event.id));
   return true;
 }
 
@@ -879,7 +909,7 @@ async function openRoutineForm(routine) {
 
   if (!values) return;
 
-  await mutate(() => db.put(STORES.ROUTINES, {
+  await mutate(() => saveRecord(STORES.ROUTINES, {
     ...(routine || {}),
     title: values.title,
     startTime: values.startTime,
@@ -896,7 +926,7 @@ async function deleteRoutine(routine) {
     title: 'Delete routine?',
     message: `“${routine.title}” will be permanently removed.`,
   });
-  if (ok) await mutate(() => db.delete(STORES.ROUTINES, routine.id));
+  if (ok) await mutate(() => removeRecord(STORES.ROUTINES, routine.id));
 }
 
 /* ---------- Projects ---------- */
@@ -914,7 +944,7 @@ async function openProjectForm(project) {
   });
   if (!values) return;
 
-  await mutate(() => db.put(STORES.PROJECTS, {
+  await mutate(() => saveRecord(STORES.PROJECTS, {
     ...(project || {}),
     name: values.name.trim(),
     description: values.description.trim(),
@@ -923,7 +953,7 @@ async function openProjectForm(project) {
 }
 
 function setProjectStatus(project, status) {
-  return mutate(() => db.put(STORES.PROJECTS, { ...project, status }));
+  return mutate(() => saveRecord(STORES.PROJECTS, { ...project, status }));
 }
 
 async function deleteProject(project) {
@@ -939,6 +969,8 @@ async function deleteProject(project) {
   await mutate(async () => {
     if (tasks.length) await db.deleteMany(STORES.TASKS, tasks.map((t) => t.id));
     await db.delete(STORES.PROJECTS, project.id);
+    for (const t of tasks) syncDeleteBg(STORES.TASKS, t.id);
+    syncDeleteBg(STORES.PROJECTS, project.id);
   });
 }
 
@@ -1648,7 +1680,7 @@ function openDayModal(iso) {
             return;
           }
           const endDate = endDateInput.value && endDateInput.value !== iso ? endDateInput.value : null;
-          await mutate(() => db.put(STORES.EVENTS, {
+          await mutate(() => saveRecord(STORES.EVENTS, {
             title,
             date: iso,
             endDate,
@@ -1888,10 +1920,104 @@ function openSettingsModal() {
         feedback,
       ]),
 
-      el('div', { class: 'settings-box settings-box--muted' }, [
-        el('h3', { class: 'settings-box__title', text: 'Cloud Sync & Integrations' }),
-        el('p', { class: 'settings-box__desc', text: 'Planned for a future version (e.g., Supabase sync). Every local record already carries a UUID and updatedAt timestamp for clean migration.' }),
-      ]),
+      (() => {
+        const cfg = sync.getConfig();
+        const urlInput = el('input', {
+          id: 'sync-url',
+          type: 'url',
+          placeholder: 'https://your-project.supabase.co',
+          autocomplete: 'off',
+          value: cfg.url,
+        });
+        const keyInput = el('input', {
+          id: 'sync-key',
+          type: 'password',
+          placeholder: 'eyJ...',
+          autocomplete: 'off',
+          value: cfg.anonKey,
+        });
+
+        const formatSyncTime = (iso) => new Date(iso).toLocaleString('en-US', {
+          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        });
+
+        const syncStatus = el('p', {
+          class: `settings-feedback${cfg.lastSyncedAt ? ' settings-feedback--ok' : ''}`,
+          role: 'status',
+          text: !sync.isConfigured()
+            ? 'Not configured'
+            : (cfg.lastSyncedAt ? `Last synced: ${formatSyncTime(cfg.lastSyncedAt)}` : 'Connected — not synced yet'),
+        });
+
+        const setSyncStatus = (text, tone = '') => {
+          syncStatus.textContent = text;
+          syncStatus.className = `settings-feedback${tone ? ` settings-feedback--${tone}` : ''}`;
+        };
+
+        const syncNowBtn = el('button', {
+          type: 'button',
+          class: 'btn',
+          text: 'Sync Now',
+          disabled: !sync.isConfigured(),
+        });
+
+        const saveBtn = el('button', {
+          type: 'button',
+          class: 'btn btn--primary',
+          text: 'Save & Connect',
+        });
+
+        const runSync = async () => {
+          syncNowBtn.disabled = true;
+          saveBtn.disabled = true;
+          setSyncStatus('Syncing…');
+          try {
+            const res = await sync.syncNow(db);
+            await loadState();
+            render();
+            countsEl.textContent = countsText();
+            setSyncStatus(
+              `Last synced: ${formatSyncTime(res.lastSyncedAt)} (${res.pushed} pushed, ${res.pulled} pulled)`,
+              'ok',
+            );
+          } catch (error) {
+            console.error('[sync] Sync failed:', error);
+            setSyncStatus(error?.message || 'Sync failed — check credentials or connection.', 'err');
+          } finally {
+            saveBtn.disabled = false;
+            syncNowBtn.disabled = !sync.isConfigured();
+          }
+        };
+
+        saveBtn.addEventListener('click', async () => {
+          const url = urlInput.value.trim();
+          const anonKey = keyInput.value.trim();
+          sync.saveConfig({ url, anonKey });
+          if (!sync.isConfigured()) {
+            syncNowBtn.disabled = true;
+            setSyncStatus('Not configured');
+            return;
+          }
+          await runSync();
+        });
+
+        syncNowBtn.addEventListener('click', runSync);
+
+        return el('div', { class: 'settings-box' }, [
+          el('h3', { class: 'settings-box__title', text: 'Cloud Sync (Supabase)' }),
+          el('p', { class: 'settings-box__desc', text: 'Optional two-way sync via Supabase REST API. IndexedDB stays your local-first source of truth.' }),
+          el('div', { class: 'field' }, [
+            el('label', { class: 'field__label', for: 'sync-url', text: 'Supabase Project URL' }),
+            urlInput,
+          ]),
+          el('div', { class: 'field' }, [
+            el('label', { class: 'field__label', for: 'sync-key', text: 'Supabase Anon Key' }),
+            keyInput,
+          ]),
+          el('div', { class: 'import-row' }, [saveBtn, syncNowBtn]),
+          syncStatus,
+        ]);
+      })(),
 
       el('div', { class: 'settings-shortcuts-row' }, [
         el('span', { text: 'Keyboard shortcuts' }),
@@ -2072,6 +2198,19 @@ async function boot() {
 
   render();
   requestNativeNotifications();
+
+  // Silent background sync on startup if Supabase is configured.
+  if (state.ready && sync.isConfigured()) {
+    sync.syncNow(db)
+      .then(async (res) => {
+        await loadState();
+        render();
+        console.info('[sync] Startup sync complete:', res);
+      })
+      .catch((err) => {
+        console.warn('[sync] Startup sync skipped:', err?.message || err);
+      });
+  }
 
   // Keep "today" fresh: re-render when returning to the tab or each minute
   // (updates the "Now" time block and rolls over at midnight).

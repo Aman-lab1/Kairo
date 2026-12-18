@@ -126,9 +126,10 @@ export function get(store, id) {
 
 /**
  * Insert or update a record. Auto-assigns `id` and `createdAt` if missing
- * and always refreshes `updatedAt`. Returns the saved record.
+ * and refreshes `updatedAt` unless `preserveTimestamps` is true (used by sync).
+ * Returns the saved record.
  */
-export function put(store, record) {
+export function put(store, record, { preserveTimestamps = false } = {}) {
   if (!record || typeof record !== 'object') {
     return Promise.reject(new TypeError('put() expects a record object'));
   }
@@ -137,7 +138,7 @@ export function put(store, record) {
     ...record,
     id: record.id || generateId(),
     createdAt: record.createdAt || now,
-    updatedAt: now,
+    updatedAt: preserveTimestamps && record.updatedAt ? record.updatedAt : now,
   };
   return withStore(store, 'readwrite', async (os) => {
     await promisify(os.put(saved));

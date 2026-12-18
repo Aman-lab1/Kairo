@@ -4,6 +4,9 @@
  */
 
 const CONFIG_KEY = 'kairo-supabase-config';
+const LAST_PURGE_KEY = 'kairo-last-purge-at';
+const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const TABLES = ['tasks', 'projects', 'events', 'routines'];
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -12,8 +15,28 @@ const DEFAULT_CONFIG = Object.freeze({
   lastSyncedAt: null,
 });
 
-function normalizeUrl(url) {
-  return typeof url === 'string' ? url.trim().replace(/\/+$/, '') : '';
+let activeSyncPromise = null;
+
+function toEpochMs(iso) {
+  return typeof iso === 'string' && iso.trim() ? Date.parse(iso) : NaN;
+}
+
+function normalizeUrl(url, { strict = false } = {}) {
+  const trimmed = typeof url === 'string' ? url.trim().replace(/\/+$/, '') : '';
+  if (!trimmed) return '';
+  if (strict) {
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('Supabase Project URL must be a valid https:// URL.');
+    }
+    const isLocalHttp = parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
+      throw new Error('Supabase Project URL must start with https:// (or http://localhost for local dev).');
+    }
+  }
+  return trimmed;
 }
 
 function readStorage() {
@@ -47,7 +70,7 @@ export function getConfig() {
 /** Save Supabase URL & anon key to localStorage. */
 export function saveConfig({ url = '', anonKey = '' } = {}) {
   const prev = readStorage();
-  const nextUrl = normalizeUrl(url);
+  const nextUrl = normalizeUrl(url, { strict: true });
   const nextKey = typeof anonKey === 'string' ? anonKey.trim() : '';
   const next = {
     url: nextUrl,
@@ -123,11 +146,16 @@ export async function deleteRecord(table, id) {
   const { url, anonKey } = readStorage();
   if (!url || !anonKey) return null;
 
-  await safeFetch(`${url}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: authHeaders(anonKey),
-  }, table);
-  return true;
+  try {
+    await safeFetch(`${url}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: authHeaders(anonKey),
+    }, table);
+    return true;
+  } catch (error) {
+    console.error(`[sync] Failed to delete ${table}/${id} from Supabase:`, error.message);
+    throw error;
+  }
 }
 
 /** Fetch all four tables from Supabase. */
@@ -150,13 +178,69 @@ export async function pullAll() {
 }
 
 /**
- * Bidirectional last-write-wins sync across tasks, projects, events, and routines.
- * Uses `updatedAt` ISO string comparison.
+ * Purge completed tasks older than 30 days locally and on Supabase (at most once per day).
  */
-export async function syncNow(db) {
+export async function purgeOldDoneTasks(db) {
+  try {
+    const lastPurgeRaw = globalThis.localStorage?.getItem(LAST_PURGE_KEY);
+    if (lastPurgeRaw) {
+      const elapsed = Date.now() - Date.parse(lastPurgeRaw);
+      if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < PURGE_INTERVAL_MS) {
+        return 0;
+      }
+    }
+  } catch {
+    // Ignore localStorage read errors.
+  }
+
+  const cutoffMs = Date.now() - DONE_RETENTION_MS;
+  const cutoff = new Date(cutoffMs).toISOString();
+  const localTasks = await db.getAll('tasks');
+  const staleIds = localTasks
+    .filter((t) => {
+      if (t.status !== 'done') return false;
+      const doneMs = toEpochMs(t.completedAt);
+      return Number.isFinite(doneMs) && doneMs < cutoffMs;
+    })
+    .map((t) => t.id);
+
+  if (staleIds.length) {
+    if (typeof db.deleteMany === 'function') {
+      await db.deleteMany('tasks', staleIds);
+    } else {
+      await Promise.all(staleIds.map((id) => db.delete('tasks', id)));
+    }
+  }
+
+  const { url, anonKey } = readStorage();
+  if (url && anonKey) {
+    await safeFetch(
+      `${url}/rest/v1/tasks?status=eq.done&completedAt=lt.${encodeURIComponent(cutoff)}`,
+      {
+        method: 'DELETE',
+        headers: authHeaders(anonKey),
+      },
+      'tasks',
+    );
+  }
+
+  try {
+    globalThis.localStorage?.setItem(LAST_PURGE_KEY, new Date().toISOString());
+  } catch {
+    // Ignore localStorage write errors.
+  }
+
+  return staleIds.length;
+}
+
+async function runSyncNow(db) {
+  const { lastSyncedAt: prevSyncedAt } = readStorage();
+  const prevSyncedMs = toEpochMs(prevSyncedAt);
+  const purged = await purgeOldDoneTasks(db);
   const remoteData = await pullAll();
   let pushed = 0;
   let pulled = 0;
+  let deleted = 0;
 
   for (const store of TABLES) {
     const localRows = await db.getAll(store);
@@ -174,15 +258,21 @@ export async function syncNow(db) {
         await db.put(store, remoteRec, { preserveTimestamps: true });
         pulled += 1;
       } else if (localRec && !remoteRec) {
-        await pushRecord(store, localRec);
-        pushed += 1;
+        const localMs = toEpochMs(localRec.updatedAt);
+        if (Number.isFinite(prevSyncedMs) && Number.isFinite(localMs) && localMs <= prevSyncedMs) {
+          await db.delete(store, localRec.id);
+          deleted += 1;
+        } else {
+          await pushRecord(store, localRec);
+          pushed += 1;
+        }
       } else if (localRec && remoteRec) {
-        const localTs = String(localRec.updatedAt || '');
-        const remoteTs = String(remoteRec.updatedAt || '');
-        if (remoteTs > localTs) {
+        const localMs = toEpochMs(localRec.updatedAt);
+        const remoteMs = toEpochMs(remoteRec.updatedAt);
+        if (Number.isFinite(remoteMs) && (!Number.isFinite(localMs) || remoteMs > localMs)) {
           await db.put(store, remoteRec, { preserveTimestamps: true });
           pulled += 1;
-        } else if (localTs > remoteTs) {
+        } else if (Number.isFinite(localMs) && (!Number.isFinite(remoteMs) || localMs > remoteMs)) {
           await pushRecord(store, localRec);
           pushed += 1;
         }
@@ -194,7 +284,19 @@ export async function syncNow(db) {
   const cfg = readStorage();
   writeStorage({ ...cfg, lastSyncedAt });
 
-  return { status: 'ok', pushed, pulled, lastSyncedAt };
+  return { status: 'ok', pushed, pulled, deleted, purged, lastSyncedAt };
+}
+
+/**
+ * Bidirectional last-write-wins sync across tasks, projects, events, and routines.
+ * Uses an in-flight mutex to prevent overlapping sync runs.
+ */
+export function syncNow(db) {
+  if (activeSyncPromise) return activeSyncPromise;
+  activeSyncPromise = runSyncNow(db).finally(() => {
+    activeSyncPromise = null;
+  });
+  return activeSyncPromise;
 }
 
 const sync = {
@@ -204,6 +306,7 @@ const sync = {
   pushRecord,
   deleteRecord,
   pullAll,
+  purgeOldDoneTasks,
   syncNow,
 };
 

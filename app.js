@@ -447,8 +447,9 @@ function todayPriorities(today) {
       later.push(t);
       continue;
     }
-    if (!dueToday && t.status === 'done' && t.completedAt && toISODate(new Date(t.completedAt)) < today) {
-      continue;
+    if (!dueToday && t.status === 'done' && t.completedAt) {
+      const d = new Date(t.completedAt);
+      if (!Number.isNaN(d.getTime()) && toISODate(d) < today) continue;
     }
     current.push(t);
   }
@@ -1986,7 +1987,7 @@ function openSettingsModal() {
             if (state.ready) refreshDbStatusBadge();
             countsEl.textContent = countsText();
             setSyncStatus(
-              `Last synced: ${formatSyncTime(res.lastSyncedAt)} (${res.pushed} pushed, ${res.pulled} pulled)`,
+              `Last synced: ${formatSyncTime(res.lastSyncedAt)} (${res.pushed} pushed, ${res.pulled} pulled${res.deleted ? `, ${res.deleted} deleted` : ''})`,
               'ok',
             );
           } catch (error) {
@@ -2001,7 +2002,12 @@ function openSettingsModal() {
         saveBtn.addEventListener('click', async () => {
           const url = urlInput.value.trim();
           const anonKey = keyInput.value.trim();
-          sync.saveConfig({ url, anonKey });
+          try {
+            sync.saveConfig({ url, anonKey });
+          } catch (error) {
+            setSyncStatus(error?.message || 'Invalid Supabase URL.', 'err');
+            return;
+          }
           if (state.ready) refreshDbStatusBadge();
           if (!sync.isConfigured()) {
             syncNowBtn.disabled = true;

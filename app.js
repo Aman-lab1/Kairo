@@ -659,6 +659,8 @@ function requestNativeNotifications() {
 
 function toggleTask(task) {
   const done = task.status === 'done';
+  const nextStatus = done ? 'todo' : 'done';
+  const now = new Date().toISOString();
   if (!done) {
     triggerLightHaptic();
     state.justCompleted.add(task.id);
@@ -666,11 +668,17 @@ function toggleTask(task) {
   } else {
     state.justCompleted.delete(task.id);
   }
-  return mutate(() => saveRecord(STORES.TASKS, {
+  const updatedTask = {
     ...task,
-    status: done ? 'todo' : 'done',
-    completedAt: done ? null : new Date().toISOString(),
-  }));
+    status: nextStatus,
+    completedAt: nextStatus === 'done' ? now : null,
+    updatedAt: now,
+  };
+  return mutate(async () => {
+    const saved = await db.put(STORES.TASKS, updatedTask, { preserveTimestamps: true });
+    syncPushBg(STORES.TASKS, saved);
+    return saved;
+  });
 }
 
 async function deleteTask(task) {
@@ -1975,6 +1983,7 @@ function openSettingsModal() {
             const res = await sync.syncNow(db);
             await loadState();
             render();
+            if (state.ready) refreshDbStatusBadge();
             countsEl.textContent = countsText();
             setSyncStatus(
               `Last synced: ${formatSyncTime(res.lastSyncedAt)} (${res.pushed} pushed, ${res.pulled} pulled)`,
@@ -1993,6 +2002,7 @@ function openSettingsModal() {
           const url = urlInput.value.trim();
           const anonKey = keyInput.value.trim();
           sync.saveConfig({ url, anonKey });
+          if (state.ready) refreshDbStatusBadge();
           if (!sync.isConfigured()) {
             syncNowBtn.disabled = true;
             setSyncStatus('Not configured');
@@ -2151,6 +2161,10 @@ function setDbStatus(stateName, text) {
   status.querySelector('.status-text').textContent = text;
 }
 
+function refreshDbStatusBadge() {
+  setDbStatus('ready', sync.isConfigured() ? 'Synced' : 'Saved locally');
+}
+
 /* ==========================================================================
    Boot
    ========================================================================== */
@@ -2183,7 +2197,7 @@ async function boot() {
     await db.init();
     await loadState();
     state.ready = true;
-    setDbStatus('ready', 'Saved locally');
+    refreshDbStatusBadge();
     console.info('[app] IndexedDB ready:', {
       tasks: state.tasks.length,
       projects: state.projects.length,
